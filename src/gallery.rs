@@ -16,12 +16,13 @@ use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITH
 use windows::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
-use windows::Win32::System::Ole::CF_HDROP;
+use windows::Win32::System::Com::IDataObject;
+use windows::Win32::System::Ole::{OleInitialize, OleUninitialize, CF_HDROP, DROPEFFECT_COPY};
 use windows::Win32::UI::Controls::{SetScrollInfo, SetWindowTheme};
 use windows::Win32::UI::HiDpi::{AdjustWindowRectExForDpi, GetDpiForSystem};
 use windows::Win32::UI::Input::KeyboardAndMouse::{TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VK_ESCAPE, VK_F5};
 use windows::Win32::UI::Shell::{
-    IShellItemImageFactory, SHCreateItemFromParsingName, SHFileOperationW, ShellExecuteW, DROPFILES, FOF_ALLOWUNDO, FOF_NOCONFIRMATION,
+    IShellItem, IShellItemImageFactory, SHCreateItemFromParsingName, SHDoDragDrop, BHID_DataObject, SHFileOperationW, ShellExecuteW, DROPFILES, FOF_ALLOWUNDO, FOF_NOCONFIRMATION,
     FOF_NOERRORUI, FOF_SILENT, FO_DELETE, SHFILEOPSTRUCTW, SIIGBF_THUMBNAILONLY,
 };
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -85,6 +86,8 @@ struct State {
     thumb_h: i32,
     hover: Hover,
     tracking: bool,
+    /// Left button went down on this card at (x, y): a click opens it, a drag carries the file out.
+    press: Option<(usize, i32, i32)>,
     gen: Arc<AtomicU32>,
     stop: Arc<AtomicBool>,
     /// Game logos by cache key (48x48 premultiplied BGRA), loaded from disk while open.
@@ -420,7 +423,7 @@ unsafe fn render(st: &mut State) {
     cv.text(st.f_title, lk.text, RECT { left: s(90), top: s(22), right: cw, bottom: s(56) }, "Your clips", DT_SINGLELINE);
     let total: u64 = st.clips.iter().map(|c| c.bytes).sum();
     let more = if st.total_files > st.clips.len() { format!(" (newest {} shown)", st.clips.len()) } else { String::new() };
-    let sub = format!("{} clip{}{}  \u{00B7}  {}  \u{00B7}  {}", st.total_files, if st.total_files == 1 { "" } else { "s" }, more, fmt_bytes(total), st.folder);
+    let sub = format!("{} clip{}{}  \u{00B7}  {}  \u{00B7}  {}  \u{00B7}  drag a clip onto Medal or Discord to import it", st.total_files, if st.total_files == 1 { "" } else { "s" }, more, fmt_bytes(total), st.folder);
     let sub_r = RECT { left: s(91), top: s(58), right: btns[0].0.left - s(16), bottom: s(80) };
     cv.text(st.f_body, lk.muted, sub_r, &sub, DT_SINGLELINE | DT_PATH_ELLIPSIS);
     for (r, label) in btns {
@@ -691,6 +694,7 @@ pub fn open(tray: HWND, cfg: &Config) {
                 thumb_h: 0,
                 hover: Hover::None,
                 tracking: false,
+                press: None,
                 gen: Arc::new(AtomicU32::new(0)),
                 stop: Arc::new(AtomicBool::new(false)),
                 logos: Default::default(),
@@ -729,6 +733,19 @@ unsafe fn scroll_to(h: HWND, pos: i32) {
 }
 
 /// Update hover from the cursor (None = use the current cursor position).
+/// Drag a clip file out to another app (Medal, Discord, Explorer). Copy only:
+/// the clip always stays in LeanClip's folder.
+unsafe fn drag_out(path: &Path) {
+    let _ = OleInitialize(None);
+    let w = wide(&path.display().to_string());
+    if let Ok(item) = SHCreateItemFromParsingName::<_, _, IShellItem>(PCWSTR(w.as_ptr()), None) {
+        if let Ok(data) = item.BindToHandler::<_, IDataObject>(None, &BHID_DataObject) {
+            let _ = SHDoDragDrop(None, &data, None, DROPEFFECT_COPY);
+        }
+    }
+    OleUninitialize();
+}
+
 unsafe fn on_mouse(h: HWND, at: Option<(i32, i32)>) -> bool {
     let (x, y) = at.unwrap_or_else(|| {
         let mut p = POINT::default();
@@ -775,6 +792,29 @@ unsafe extern "system" fn proc_(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LR
             LRESULT(0)
         }
         WM_ERASEBKGND => LRESULT(1),
+        WM_LBUTTONDOWN => {
+            let (x, y) = xy();
+            let (cw, _) = client_size(h);
+            with_st(|st| st.press = if let Hover::Card(i) = hit(st, x, y, cw) { Some((i, x, y)) } else { None });
+            LRESULT(0)
+        }
+        WM_MOUSEMOVE if wp.0 & 1 != 0 => {
+            // Dragging a card: once it has moved a few pixels, hand the file to Windows drag and drop.
+            let (x, y) = xy();
+            let (dx, dy) = (GetSystemMetrics(SM_CXDRAG), GetSystemMetrics(SM_CYDRAG));
+            let start = with_st(|st| match st.press {
+                Some((i, px, py)) if (x - px).abs() > dx || (y - py).abs() > dy => {
+                    st.press = None;
+                    st.clips.get(i).map(|c| c.path.clone())
+                }
+                _ => None,
+            })
+            .flatten();
+            if let Some(p) = start {
+                drag_out(&p);
+            }
+            LRESULT(0)
+        }
         WM_MOUSEMOVE => {
             let need_track = with_st(|st| !std::mem::replace(&mut st.tracking, true)).unwrap_or(false);
             if need_track {
@@ -808,10 +848,12 @@ unsafe extern "system" fn proc_(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LR
         WM_LBUTTONUP => {
             let (x, y) = xy();
             let (cw, _) = client_size(h);
-            let target = with_st(|st| match hit(st, x, y, cw) {
-                Hover::Card(i) => st.clips.get(i).map(|c| (0, c.path.clone())),
-                Hover::Btn(b) => Some((b + 1, PathBuf::from(&st.folder))),
-                Hover::None => None,
+            let target = with_st(|st| match (hit(st, x, y, cw), st.press.take()) {
+                // A card opens only when the press started on it (not after a drag).
+                (Hover::Card(i), Some((pi, _, _))) if pi == i => st.clips.get(i).map(|c| (0, c.path.clone())),
+                (Hover::Card(_), _) => None,
+                (Hover::Btn(b), _) => Some((b + 1, PathBuf::from(&st.folder))),
+                (Hover::None, _) => None,
             })
             .flatten();
             match target {
@@ -914,5 +956,20 @@ unsafe extern "system" fn proc_(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LR
             LRESULT(0)
         }
         _ => DefWindowProcW(h, msg, wp, lp),
+    }
+}
+
+#[test]
+fn drag_data_has_the_file() {
+    use windows::Win32::System::Com::{FORMATETC, DVASPECT_CONTENT, TYMED_HGLOBAL};
+    unsafe {
+        let _ = OleInitialize(None);
+        let exe = std::env::current_exe().unwrap();
+        let w = wide(&exe.display().to_string());
+        let item: IShellItem = SHCreateItemFromParsingName(PCWSTR(w.as_ptr()), None).unwrap();
+        let data: IDataObject = item.BindToHandler(None, &BHID_DataObject).unwrap();
+        let fe = FORMATETC { cfFormat: CF_HDROP.0, ptd: std::ptr::null_mut(), dwAspect: DVASPECT_CONTENT.0, lindex: -1, tymed: TYMED_HGLOBAL.0 as u32 };
+        assert!(data.QueryGetData(&fe).is_ok(), "no file list (CF_HDROP) in the drag data");
+        OleUninitialize();
     }
 }
