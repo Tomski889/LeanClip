@@ -1,6 +1,6 @@
 [package]
 name = "leanclip"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2021"
 description = "Tiny instant-replay game clipper for Windows (WGC capture + hardware H.264 + AAC, ring buffer of encoded packets)"
 
