@@ -4,12 +4,37 @@ A tiny instant-replay clipper for Windows 10/11, written in Rust. It sits in the
 seconds of your game in memory, and saves them as an MP4 when you press a hotkey (like ShadowPlay's
 Instant Replay). It's built to cost as little RAM, CPU and GPU as possible so your in-game FPS stays up.
 
+## Download
+
+1. Get **LeanClip.exe** from the [latest release](https://github.com/Tomski889/LeanClip/releases/latest).
+2. Put it anywhere (for example a `LeanClip` folder in Documents) and double-click it. Nothing to install.
+3. Windows may say **"Windows protected your PC"**, because the app isn't signed with a paid certificate.
+   Click **More info**, then **Run anyway**. You only have to do this once.
+4. LeanClip now sits in the tray (bottom right, near the clock). Play a game and press **Alt+F10** to save
+   the last 30 seconds. Clips go to `Videos\LeanClip`.
+5. Right-click the tray icon for **Settings** (hotkey, length, quality, audio, look) and **Your clips**.
+
+When a newer version is out, the settings window says so at the bottom; click that line to download it.
+
+Needs Windows 10 (1903 or newer) or Windows 11. A GPU with a video encoder (any NVIDIA GTX/RTX, recent
+AMD or Intel) keeps it light; without one it falls back to the CPU encoder.
+
+## Looks
+
+Pick one from **Look** at the bottom of the settings window. The clips window and clip viewer follow it.
+
+| Midnight | Arcade |
+| --- | --- |
+| ![Midnight](docs/midnight.png) | ![Arcade](docs/arcade.png) |
+| **Daylight** | **Original** |
+| ![Daylight](docs/daylight.png) | ![Original](docs/original.png) |
+
 ## How it stays light
 
 - **Capture:** Windows Graphics Capture of a game window or a monitor. Frames stay on the GPU.
 - **Convert and scale:** the GPU's video processor turns BGRA into NV12 and scales it. No shaders and no CPU copies.
-- **Encode:** H.264 or H.265 with the GPU's hardware encoder through Media Foundation (NVENC on your
-  RTX 3060; AMF or QSV on AMD or Intel). It runs on the separate video-encode chip, not the shader
+- **Encode:** H.264 or H.265 with the GPU's hardware encoder through Media Foundation (NVENC on NVIDIA;
+  AMF or QSV on AMD or Intel). It runs on the separate video-encode chip, not the shader
   cores the game uses. A CPU encoder is available too, but it costs game FPS. If no GPU encoder accepts
   the settings, LeanClip falls back to the CPU encoder by itself.
 - **Replay buffer:** only *encoded* packets are kept, never raw frames, so the buffer holds roughly

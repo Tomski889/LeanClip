@@ -18,7 +18,7 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::{NMCUSTOMDRAW, NMHDR, NM_CUSTOMDRAW, CDDS_PREPAINT, CDDS_ITEMPREPAINT, CDRF_NOTIFYITEMDRAW, CDRF_DODEFAULT, CDRF_SKIPDEFAULT, TBCD_CHANNEL, TBCD_THUMB, InitCommonControlsEx, INITCOMMONCONTROLSEX, ICC_BAR_CLASSES, SetWindowTheme, DRAWITEMSTRUCT, ODS_COMBOBOXEDIT, ODS_FOCUS, ODS_SELECTED, ODT_COMBOBOX};
 use windows::Win32::UI::HiDpi::{AdjustWindowRectExForDpi, GetDpiForSystem, SystemParametersInfoForDpi};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetCapture, GetFocus, GetKeyState, ReleaseCapture, SetCapture, SetFocus, VK_CONTROL, VK_ESCAPE, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT, VK_TAB};
-use windows::Win32::UI::Shell::{FileOpenDialog, IFileOpenDialog, FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, SIGDN_FILESYSPATH};
+use windows::Win32::UI::Shell::{ShellExecuteW, FileOpenDialog, IFileOpenDialog, FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, SIGDN_FILESYSPATH};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 use crate::config::Config;
@@ -68,6 +68,9 @@ const ID_DENOISE_LVL: i32 = 141;
 const ID_THEME: i32 = 142;
 /// Posted to itself when a new look is picked.
 const WM_SWITCH_LOOK: u32 = WM_USER + 100;
+/// From the update check: lParam = Box<String> with the newer version's tag.
+const WM_UPDATE: u32 = WM_USER + 101;
+const RELEASES: &str = "https://github.com/Tomski889/LeanClip/releases/latest";
 /// Midnight's side menu: Recording, Audio, Hotkey & saving.
 const NAVS: [i32; 4] = [150, 151, 152, 153];
 const TBM_GETPOS: u32 = WM_USER;
@@ -246,6 +249,8 @@ struct Fonts {
 }
 
 struct State {
+    /// A newer release was found: the note says so and opens the download page.
+    update: bool,
     /// Volume of each source as shown on its % button.
     vol_text: [String; 4],
     hwnd: HWND,
@@ -1741,6 +1746,7 @@ pub fn open(tray: HWND, cfg: &Config, status: &str, ram_mb: f64) {
         let fonts_big = fonts.big;
         ST.with(|st| {
             *st.borrow_mut() = Some(State {
+                update: false,
                 vol_text: [cfg.desktop_vol, cfg.desktop2_vol, cfg.mic1_vol, cfg.mic2_vol].map(|v| v.to_string()),
                 hwnd: h,
                 tray,
@@ -1828,6 +1834,7 @@ pub fn open(tray: HWND, cfg: &Config, status: &str, ram_mb: f64) {
         });
         show_page(h, 0);
         refresh(h);
+        check_update(h);
 
         let _ = ShowWindow(h, SW_SHOWNORMAL);
         if IsIconic(h).as_bool() {
@@ -1972,12 +1979,62 @@ unsafe fn show_page(h: HWND, page: u8) {
 }
 
 /// Reopen the window in the other look, keeping what's been changed but not saved.
-unsafe fn switch_theme(h: HWND) {
+/// Newest release tag on GitHub, read with Windows' own curl.exe (no window).
+fn latest_tag() -> Option<String> {
+    use std::os::windows::process::CommandExt;
+    let api = "https://api.github.com/repos/Tomski889/LeanClip/releases/latest";
+    let out = std::process::Command::new("curl.exe")
+        .args(["-s", "-m", "6", "-H", "User-Agent: LeanClip", api])
+        .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
+        .output()
+        .ok()?;
+    let body = String::from_utf8_lossy(&out.stdout);
+    let i = body.find("\"tag_name\"")?;
+    let rest = &body[i + 10..];
+    let a = rest.find('"')? + 1;
+    let b = a + rest[a..].find('"')?;
+    Some(rest[a..b].to_string())
+}
+
+/// "v1.2.3" -> (1, 2, 3); missing parts count as 0.
+fn version_of(t: &str) -> (u32, u32, u32) {
+    let mut p = t.trim_start_matches('v').split('.').map(|x| x.trim().parse::<u32>().unwrap_or(0));
+    (p.next().unwrap_or(0), p.next().unwrap_or(0), p.next().unwrap_or(0))
+}
+
+unsafe fn check_update(h: HWND) {
+    let hw = h.0 as isize;
+    std::thread::spawn(move || {
+        let Some(tag) = latest_tag() else { return };
+        if version_of(&tag) <= version_of(env!("CARGO_PKG_VERSION")) {
+            return;
+        }
+        let b = Box::into_raw(Box::new(tag));
+        if PostMessageW(Some(HWND(hw as _)), WM_UPDATE, WPARAM(0), LPARAM(b as isize)).is_err() {
+            drop(Box::from_raw(b)); // window already closed
+        }
+    });
+}
+
+#[test]
+fn versions_compare() {
+    assert!(version_of("v0.1.1") > version_of("0.1.0"));
+    assert!(version_of("v0.2") > version_of("0.1.9"));
+    assert!(version_of("v0.1.0") <= version_of("0.1.0"));
+}
+
+/// Rebuild the window in the picked look (or the same look when `force`, after
+/// Refresh found more apps than tiles), keeping unsaved edits.
+unsafe fn switch_theme(h: HWND, force: bool) {
     let Some((tray, mut c)) = collect(h) else { return };
     let Some((status, ram)) = with_st(|s| (s.status.clone(), s.ram)) else { return };
     let i = send(item(h, ID_THEME), CB_GETCURSEL, 0, 0);
     let Some(t) = THEMES.get(i as usize) else { return };
     if t.name == c.theme {
+        if force {
+            let _ = DestroyWindow(h);
+            open(tray, &c, &status, ram);
+        }
         return;
     }
     c.theme = t.name.into();
@@ -2352,7 +2409,14 @@ unsafe fn on_command(h: HWND, id: i32, code: u32) {
         }
         ID_REFRESH => {
             fill_targets(h);
-            redraw_all(h);
+            let tiles = with_st(|s| s.styles.iter().filter(|x| matches!(x.1, Sty::Pick(ID_TARGET, _))).count()).unwrap_or(0);
+            let n = send(item(h, ID_TARGET), CB_GETCOUNT, 0, 0).max(0) as usize;
+            if tiles > 0 && n > tiles {
+                // Same rebuild as a look change: unsaved edits are kept.
+                let _ = PostMessageW(Some(h), WM_SWITCH_LOOK, WPARAM(1), LPARAM(0));
+            } else {
+                redraw_all(h);
+            }
         }
         150..=153 => show_page(h, (id - NAVS[0]) as u8),
         ID_CHANGEKEY => {
@@ -2418,7 +2482,30 @@ unsafe fn on_command(h: HWND, id: i32, code: u32) {
 unsafe extern "system" fn proc_(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
         WM_SWITCH_LOOK => {
-            switch_theme(h);
+            switch_theme(h, wp.0 == 1);
+            LRESULT(0)
+        }
+        WM_UPDATE => {
+            let tag: Box<String> = Box::from_raw(lp.0 as *mut String);
+            with_st(|st| {
+                st.update = true;
+                st.note = (format!("\u{2B07}  LeanClip {tag} is out: click here to download it"), true);
+                render(st);
+            });
+            let _ = InvalidateRect(Some(h), None, false);
+            LRESULT(0)
+        }
+        WM_LBUTTONDOWN => {
+            let (x, y) = (lp.0 as i16 as i32, (lp.0 >> 16) as i16 as i32);
+            let hit = with_st(|st| {
+                let r = st.note_rect.0;
+                st.update && x >= r.left && x < r.right && y >= r.top && y < r.bottom
+            })
+            .unwrap_or(false);
+            if hit {
+                let u = wide(RELEASES);
+                ShellExecuteW(None, w!("open"), PCWSTR(u.as_ptr()), None, None, SW_SHOWNORMAL);
+            }
             LRESULT(0)
         }
         WM_COMMAND => {
