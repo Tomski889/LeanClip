@@ -83,16 +83,19 @@ Task Manager's Memory column shows. In a 60 s test, 0 of 3515 frames were droppe
 
 ### RAM vs Medal
 
-Measured on the same PC (RTX 3060) on the same day, Task Manager private memory:
+Both running at the same time while playing Rocket League, on the same PC (RTX 3060), LeanClip v0.1.3.
+Four samples over 20 s; RAM is Task Manager's private memory.
 
-| | Medal | LeanClip |
+| | LeanClip | Medal |
 |---|---|---|
-| While clipping | 743 MB (6 processes, including MedalEncoder) | about 210 MB |
-| Waiting for a game | | 0.3 MB |
+| Processes | 1 | 9 (including MedalEncoder) |
+| RAM | **132–147 MB** | **593–595 MB** |
+| Commit | 229–243 MB | 1,602 MB |
+| CPU (whole machine) | 1.1–2.0 % | 8.4–9.7 % |
+| GPU video encoder | about 36 % | about 63 % |
+| Waiting for a game | 0.3 MB | |
 
-LeanClip was recording at 1440p, 120 FPS, 30 Mbit/s with a 30 s buffer. The copy measured was v0.1.0;
-v0.1.3 uses the same recording code and tested within about 1.5 MB of it. Medal's quality settings
-weren't matched to LeanClip's, so this isn't an exact like-for-like test.
+LeanClip was recording at 1440p, 120 FPS, 30 Mbit/s with a 30 s buffer.
 
 Most of LeanClip's figure is the replay buffer, which holds the encoded clip:
 bitrate × clip length ÷ 8, so 30 Mbit/s × 30 s ≈ 110 MB. A lower bitrate or a shorter clip shrinks it.
