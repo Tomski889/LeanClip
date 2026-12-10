@@ -64,7 +64,7 @@ impl Default for Config {
         let videos = std::env::var("USERPROFILE").map(|p| format!("{p}\\Videos\\LeanClip")).unwrap_or_else(|_| "C:\\LeanClip".into());
         Config {
             target: "auto".into(),
-            games: "RainbowSix.exe;RainbowSix_BE.exe;RainbowSix_Vulkan.exe;echovr.exe;Gilla.exe".into(),
+            games: "echovr.exe".into(),
             only_games: false,
             preset: "custom".into(),
             height: 1440,
