@@ -57,6 +57,9 @@ pub struct Config {
     pub cursor: bool,
     pub sound: bool,
     pub autostart: bool,
+    /// Serve the clips to a phone on the home network (see phone.rs).
+    pub phone: bool,
+    pub phone_key: String,
 }
 
 impl Default for Config {
@@ -97,6 +100,8 @@ impl Default for Config {
             cursor: false,
             sound: true,
             autostart: false,
+            phone: false,
+            phone_key: String::new(),
         }
     }
 }
@@ -156,8 +161,13 @@ impl Config {
                 "cursor" => c.cursor = b,
                 "sound" => c.sound = b,
                 "autostart" => c.autostart = b,
+                "phone" => c.phone = b,
+                "phone_key" if v.len() >= 8 => c.phone_key = v,
                 _ => {}
             }
+        }
+        if c.phone_key.is_empty() {
+            c.phone_key = crate::phone::new_key();
         }
         c.sanitize();
         c
@@ -172,11 +182,11 @@ impl Config {
     pub fn save(&self) {
         let b = |x: bool| if x { 1 } else { 0 };
         let s = format!(
-            "target={}\ngames={}\nonly_games={}\npreset={}\nheight={}\nfps={}\nmbps={}\nseconds={}\nencoder={}\ncodec={}\nhook={}\ndesktop_audio={}\nmic1={}\nmic2={}\ndesktop_vol={}\ndesktop_audio2={}\ndesktop2_vol={}\ndenoise_strength={}\ntarget_view={}\ntheme={}\nmic1_vol={}\nmic2_vol={}\ntracks={}\nexclude_apps={}\nnoise_suppress={}\nhidden_games={}\nhk_mods={}\nhk_vk={}\nfolder={}\ncursor={}\nsound={}\nautostart={}\n",
+            "target={}\ngames={}\nonly_games={}\npreset={}\nheight={}\nfps={}\nmbps={}\nseconds={}\nencoder={}\ncodec={}\nhook={}\ndesktop_audio={}\nmic1={}\nmic2={}\ndesktop_vol={}\ndesktop_audio2={}\ndesktop2_vol={}\ndenoise_strength={}\ntarget_view={}\ntheme={}\nmic1_vol={}\nmic2_vol={}\ntracks={}\nexclude_apps={}\nnoise_suppress={}\nhidden_games={}\nhk_mods={}\nhk_vk={}\nfolder={}\ncursor={}\nsound={}\nautostart={}\nphone={}\nphone_key={}\n",
             self.target, self.games, b(self.only_games), self.preset, self.height, self.fps, self.mbps, self.seconds,
             if self.gpu { "gpu" } else { "cpu" }, if self.hevc { "h265" } else { "h264" }, b(self.hook),
             self.desktop_audio, self.mic1, self.mic2, self.desktop_vol, self.desktop_audio2, self.desktop2_vol, self.denoise_strength, self.target_view, self.theme, self.mic1_vol, self.mic2_vol,
-            self.tracks_value(), self.exclude_apps, b(self.noise_suppress), self.hidden_games, self.hk_mods, self.hk_vk, self.folder, b(self.cursor), b(self.sound), b(self.autostart)
+            self.tracks_value(), self.exclude_apps, b(self.noise_suppress), self.hidden_games, self.hk_mods, self.hk_vk, self.folder, b(self.cursor), b(self.sound), b(self.autostart), b(self.phone), self.phone_key
         );
         let _ = std::fs::write(path(), s);
     }

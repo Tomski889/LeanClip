@@ -78,7 +78,7 @@ const TBM_SETPOS: u32 = WM_USER + 5;
 const TBM_SETRANGE: u32 = WM_USER + 6;
 /// Record list looks: (label, config value).
 const VIEWS: [&str; 3] = ["Name + icon", "Name only", "Icon only"];
-const TOGGLES: [i32; 10] = [ID_ONLYGAMES, ID_HOOK, ID_CURSOR, ID_SOUND, ID_AUTOSTART, ID_TRACK_GAME, ID_TRACK_APPS, ID_TRACK_MIC, ID_NO_SPOTIFY, ID_DENOISE];
+const TOGGLES: [i32; 11] = [ID_ONLYGAMES, ID_HOOK, ID_CURSOR, ID_SOUND, ID_AUTOSTART, ID_TRACK_GAME, ID_TRACK_APPS, ID_TRACK_MIC, ID_NO_SPOTIFY, ID_DENOISE, ID_PHONE];
 
 /// (config key, label, height, fps, Mbit/s)
 const PRESETS: [(&str, &str, u32, u32, u32); 3] = [
@@ -144,6 +144,7 @@ const HIDE: u8 = 254;
 /// Volume sliders and the hidden % boxes they fill: (slider id, edit id).
 const VOLS: [(i32, i32); 4] = [(160, ID_DESKVOL), (161, ID_DESK2VOL), (162, ID_MIC1VOL), (163, ID_MIC2VOL)];
 const ID_CHANGEKEY: i32 = 143;
+const ID_PHONE: i32 = 144;
 /// Segoe MDL2 Assets glyphs.
 const G_REC: char = '\u{E7C8}';
 const G_VOL: char = '\u{E767}';
@@ -1351,10 +1352,13 @@ unsafe fn layout_pages(l: &mut Lay, cfg: &Config, tabs: bool) -> Out {
         (ID_CURSOR, "Show the mouse cursor in clips", cfg.cursor),
         (ID_SOUND, "Play a sound when a clip is saved", cfg.sound),
         (ID_AUTOSTART, "Start LeanClip with Windows", cfg.autostart),
+        (ID_PHONE, "Watch clips on your phone (same Wi-Fi)", cfg.phone),
     ] {
         l.toggle_sty(id, t, mx + 18, y, mw - 36, 30, on, Some(Sty::SwitchRight));
         y += 38;
     }
+    l.label(&phone_note(cfg), mx + 18, y - 8, mw - 36, Kind::Small);
+    y += 24;
     y += 6;
     l.button(ID_SHORTCUT, "Create desktop shortcut", mx + 18, y, 230, 38);
     let b_save = y + 38 + 18;
@@ -1406,10 +1410,12 @@ unsafe fn layout_arcade(l: &mut Lay, cfg: &Config) -> Out {
     l.edit(ID_FOLDER, &cfg.folder, x + 16, y, cw - 32 - 84, false);
     l.button(ID_BROWSE, "Browse", x + cw - 16 - 78, y, 78, 30);
     y += 40;
-    for (id, t, on) in [(ID_SOUND, "Sound when a clip saves", cfg.sound), (ID_AUTOSTART, "Start with Windows", cfg.autostart)] {
+    for (id, t, on) in [(ID_SOUND, "Sound when a clip saves", cfg.sound), (ID_AUTOSTART, "Start with Windows", cfg.autostart), (ID_PHONE, "Watch on phone", cfg.phone)] {
         l.toggle_sty(id, t, x + 16, y, cw - 32, 36, on, Some(Sty::OnOff("ON", "OFF")));
         y += 38;
     }
+    l.label(&phone_note(cfg), x + 16, y - 6, cw - 32, Kind::Small);
+    y += 24;
     y += 6;
     l.button(ID_SHORTCUT, "Create desktop shortcut", x + 16, y, cw - 32, 34);
     let b0 = y + 34 + 14;
@@ -1538,7 +1544,11 @@ unsafe fn layout_original(l: &mut Lay, cfg: &Config) -> Out {
     tog(l, ID_SOUND, "Sound when a clip saves", x + 16, y, cw - 32, cfg.sound);
     y += 32;
     tog(l, ID_AUTOSTART, "Start with Windows", x + 16, y, cw - 32, cfg.autostart);
-    y += 38;
+    y += 32;
+    tog(l, ID_PHONE, "Watch clips on your phone", x + 16, y, cw - 32, cfg.phone);
+    y += 26;
+    l.label(&phone_note(cfg), x + 16, y, cw - 32, Kind::Small);
+    y += 34;
     l.button(ID_SHORTCUT, "Create desktop shortcut", x + 16, y, cw - 32, 36);
     let b0 = y + 36 + 16;
     l.card("Saving", x, top, cw, b0);
@@ -2025,6 +2035,15 @@ fn versions_compare() {
 
 /// Rebuild the window in the picked look (or the same look when `force`, after
 /// Refresh found more apps than tiles), keeping unsaved edits.
+/// The line under the phone switch: the address to type on the phone.
+fn phone_note(cfg: &Config) -> String {
+    if cfg.phone {
+        crate::phone::link(&cfg.phone_key)
+    } else {
+        "Off: nothing is shared".into()
+    }
+}
+
 unsafe fn switch_theme(h: HWND, force: bool) {
     let Some((tray, mut c)) = collect(h) else { return };
     let Some((status, ram)) = with_st(|s| (s.status.clone(), s.ram)) else { return };
@@ -2334,6 +2353,7 @@ unsafe fn collect(h: HWND) -> Option<(HWND, Config)> {
         c.track_mic = t[7];
         c.set_exclude("spotify.exe", t[8]);
         c.noise_suppress = t[9];
+        c.phone = t[10];
         c.sanitize();
         (s.tray, c)
     })
@@ -2392,6 +2412,9 @@ unsafe fn on_command(h: HWND, id: i32, code: u32) {
             let on = GetWindowLongPtrW(c, GWLP_USERDATA) != 0;
             SetWindowLongPtrW(c, GWLP_USERDATA, (!on) as isize);
             let _ = InvalidateRect(Some(c), None, false);
+            if id == ID_PHONE {
+                let _ = PostMessageW(Some(h), WM_SWITCH_LOOK, WPARAM(1), LPARAM(0)); // show or hide the link
+            }
         }
         return;
     }

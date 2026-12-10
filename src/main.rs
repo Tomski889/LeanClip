@@ -10,6 +10,7 @@ mod gallery;
 mod gameinfo;
 mod mp4read;
 mod mux;
+mod phone;
 mod ring;
 mod settings;
 mod ui;
@@ -575,6 +576,13 @@ impl App {
         });
     }
 
+    fn phone_server(&self) {
+        phone::stop();
+        if self.cfg.phone && !phone::start(&self.cfg.folder, &self.cfg.phone_key) {
+            notify(self.hwnd, "Phone viewer could not start", &format!("Port {} is in use by another program.", phone::PORT), true);
+        }
+    }
+
     fn apply(&mut self, new: Config) {
         ui::set_theme(&new.theme);
         let old = std::mem::replace(&mut self.cfg, new);
@@ -582,10 +590,13 @@ impl App {
         if old.autostart != self.cfg.autostart {
             set_autostart(self.cfg.autostart);
         }
+        if (old.phone, &old.folder, &old.phone_key) != (self.cfg.phone, &self.cfg.folder, &self.cfg.phone_key) {
+            self.phone_server();
+        }
         if old.hk_mods != self.cfg.hk_mods || old.hk_vk != self.cfg.hk_vk || old.hook != self.cfg.hook {
             self.register_hotkey();
         }
-        let strip = |c: &Config| Config { hk_mods: 0, hk_vk: 0, hook: false, preset: String::new(), folder: String::new(), sound: false, autostart: false, theme: String::new(), target_view: 0, ..c.clone() };
+        let strip = |c: &Config| Config { hk_mods: 0, hk_vk: 0, hook: false, preset: String::new(), folder: String::new(), sound: false, autostart: false, theme: String::new(), target_view: 0, phone: false, phone_key: String::new(), ..c.clone() };
         if strip(&old) != strip(&self.cfg) {
             self.retry_at = 0;
             self.last_err.clear();
@@ -933,6 +944,7 @@ fn main() {
         with_app(|a| {
             a.add_tray();
             a.register_hotkey();
+            a.phone_server();
             a.watch();
             if first_run {
                 notify(a.hwnd, "LeanClip is running", &format!("{} saves the last {} seconds. Right-click the tray icon for settings.", hotkey_name(a.cfg.hk_mods, a.cfg.hk_vk), a.cfg.seconds), false);
