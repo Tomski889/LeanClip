@@ -2284,20 +2284,33 @@ unsafe fn combo_paint(h: HWND) {
 }
 
 unsafe fn browse(h: HWND) {
-    let Ok(d) = CoCreateInstance::<_, IFileOpenDialog>(&FileOpenDialog, None, CLSCTX_INPROC_SERVER) else { return };
+    let start = get_text(item(h, ID_FOLDER));
+    if let Some(s) = pick_folder(Some(h), "Save clips to", &start) {
+        set_text(item(h, ID_FOLDER), &s);
+    }
+}
+
+/// Windows' folder picker, opened at `start` when it exists. None = cancelled.
+pub(crate) unsafe fn pick_folder(owner: Option<HWND>, title: &str, start: &str) -> Option<String> {
+    let d = CoCreateInstance::<_, IFileOpenDialog>(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
     if let Ok(o) = d.GetOptions() {
         let _ = d.SetOptions(o | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM);
     }
-    if d.Show(Some(h)).is_err() {
-        return;
+    let t = wide(title);
+    let _ = d.SetTitle(PCWSTR(t.as_ptr()));
+    let ok = wide("Save clips here");
+    let _ = d.SetOkButtonLabel(PCWSTR(ok.as_ptr()));
+    // Open at the folder, or its nearest parent that exists (Videos\LeanClip isn't made yet on first start).
+    let start = std::path::Path::new(start).ancestors().find(|a| a.is_dir()).map(|a| a.display().to_string()).unwrap_or_default();
+    let sw = wide(&start);
+    if let Ok(f) = windows::Win32::UI::Shell::SHCreateItemFromParsingName::<_, _, windows::Win32::UI::Shell::IShellItem>(PCWSTR(sw.as_ptr()), None) {
+        let _ = d.SetFolder(&f);
     }
-    if let Ok(it) = d.GetResult() {
-        if let Ok(p) = it.GetDisplayName(SIGDN_FILESYSPATH) {
-            let s = p.to_string().unwrap_or_default();
-            CoTaskMemFree(Some(p.0 as _));
-            set_text(item(h, ID_FOLDER), &s);
-        }
-    }
+    d.Show(owner).ok()?;
+    let p = d.GetResult().ok()?.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
+    let s = p.to_string().unwrap_or_default();
+    CoTaskMemFree(Some(p.0 as _));
+    (!s.is_empty()).then_some(s)
 }
 
 unsafe fn collect(h: HWND) -> Option<(HWND, Config)> {
