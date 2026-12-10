@@ -17,6 +17,7 @@ mod ui;
 mod util;
 mod video;
 mod viewer;
+mod welcome;
 
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -923,9 +924,7 @@ fn main() {
         ui::set_theme(&cfg.theme);
         if first_run {
             // First start: let the user pick where clips go (cancel keeps Videos\LeanClip).
-            if let Some(f) = settings::pick_folder(None, "Where do you want LeanClip to save your clips?", &cfg.folder) {
-                cfg.folder = f;
-            }
+            cfg.folder = welcome::ask_folder(&cfg.folder);
             cfg.save();
         }
         log!("LeanClip {} starting", env!("CARGO_PKG_VERSION"));

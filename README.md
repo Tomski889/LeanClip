@@ -10,8 +10,8 @@ Instant Replay). It's built to cost as little RAM, CPU and GPU as possible so yo
 2. Put it anywhere (for example a `LeanClip` folder in Documents) and double-click it. Nothing to install.
 3. Windows may say **"Windows protected your PC"**, because the app isn't signed with a paid certificate.
    Click **More info**, then **Run anyway**. You only have to do this once.
-4. The first time, LeanClip asks where to save your clips. Pick a folder and click **Save clips here**,
-   or press Cancel to use `Videos\LeanClip`. You can change it later in Settings.
+4. The first time, LeanClip asks where to save your clips. Click **Change folder...** to pick one, then **Start**,
+   or just press **Start** to use `Videos\LeanClip`. You can change it later in Settings.
 5. LeanClip now sits in the tray (bottom right, near the clock). Play a game and press **Alt+F10** to save
    the last 30 seconds.
 6. Right-click the tray icon for **Settings** (hotkey, length, quality, audio, look) and **Your clips**.
