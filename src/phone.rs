@@ -215,7 +215,7 @@ fn page(folder: &Path) -> String {
         "<title>LeanClip</title><style>body{margin:0;background:#0b1118;color:#e6edf3;font:15px system-ui,sans-serif}",
         "h1{font-size:18px;margin:16px}p{margin:0 16px 12px;color:#8b98a5}.c{margin:0 12px 18px;background:#141c26;border-radius:12px;overflow:hidden}",
         "video{width:100%;display:block;background:#000;aspect-ratio:16/9}.n{padding:10px 12px;display:flex;gap:10px;align-items:center}",
-        ".n span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}a{color:#2fd6c4;text-decoration:none;font-weight:600}</style></head><body><h1>LeanClip</h1>"
+        ".n span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}a{color:#2fd6c4;text-decoration:none;font-weight:600}</style></head><body><h1>LeanClip</h1>"
     ));
     s += &format!("<p>{total} clip{}{}</p>", if total == 1 { "" } else { "s" }, if total > 100 { ", newest 100 shown" } else { "" });
     for (_, name, len) in &clips {
