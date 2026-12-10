@@ -715,6 +715,16 @@ pub fn open_clips(hwnd: HWND) {
     }
 }
 
+/// Replay buffer size in MB while recording; None when not recording (or busy).
+pub fn clip_buffer_mb() -> Option<f64> {
+    with_app(|a| {
+        let p = a.pipe.as_ref().filter(|_| !a.paused)?;
+        let b = p.buf.lock().unwrap();
+        Some((b.video_bytes + b.audio_bytes) as f64 / 1048576.0)
+    })
+    .flatten()
+}
+
 fn open_settings(hwnd: HWND) {
     let Some((cfg, status)) = with_app(|a| {
         let (ws, _) = mem_usage();
@@ -722,8 +732,6 @@ fn open_settings(hwnd: HWND) {
             (Some(p), false) => format!("Recording {}", p.target.short_name()),
             _ => a.status_text(),
         };
-        let buf_mb = a.pipe.as_ref().map(|p| { let b = p.buf.lock().unwrap(); (b.video_bytes + b.audio_bytes) as f64 / 1e6 }).unwrap_or(0.0);
-        let _ = buf_mb;
         (a.cfg.clone(), (now, ws as f64 / 1048576.0))
     }) else { return };
     settings::open(hwnd, &cfg, &status.0, status.1);

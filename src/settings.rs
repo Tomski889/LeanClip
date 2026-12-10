@@ -265,6 +265,8 @@ struct State {
     /// Kept to reopen the window in the other look.
     status: String,
     ram: f64,
+    /// RAM this window itself added, found on the first RAM tick (None until then).
+    win_mb: Option<f64>,
     fonts: Fonts,
     field_brush: HBRUSH,
     /// Background of the strength slider (it sits on a card).
@@ -458,6 +460,11 @@ fn mods_prefix(m: u32) -> String {
 
 // ------------------------------------------------------------------ drawing
 
+/// Daylight's RAM pill: "App RAM 42.1 MB · Clipping RAM 37.3 MB (buffer 9.1 MB)".
+fn ram_pill(chips: &[String]) -> String {
+    format!("{}  \u{00B7}  {}", chips.get(3).map(|c| c.as_str()).unwrap_or(""), clip_line(chips))
+}
+
 /// Repaint the whole background buffer: glow, header, chips, cards, labels.
 unsafe fn render(st: &mut State) {
     let k = st.k;
@@ -483,7 +490,7 @@ unsafe fn render(st: &mut State) {
         cv.rr(0.0, hf - s(84.0), wf, s(84.0), 0.0, Fill::Solid(th.side), None);
         cv.rr(0.0, hf - s(84.0), wf, 1.0, 0.0, Fill::Solid(th.card_edge), None);
         cv.rr(s(28.0), s(18.0), s(36.0), s(36.0), s(18.0), Fill::Solid(th.text), None);
-        let ram_w = cv.text_width(st.fonts.small, st.chips.get(3).map(|c| c.as_str()).unwrap_or("")) as f32 + s(24.0);
+        let ram_w = cv.text_width(st.fonts.small, &ram_pill(&st.chips)) as f32 + s(24.0);
         let st_w = cv.text_width(st.fonts.small, st.chips.first().map(|c| c.as_str()).unwrap_or("")) as f32 + s(37.0);
         let ram_x = wf - s(28.0) - ram_w;
         let st_x = ram_x - s(8.0) - st_w;
@@ -495,8 +502,8 @@ unsafe fn render(st: &mut State) {
         cv.rr(0.0, 0.0, s(224.0), hf, 0.0, Fill::Solid(th.side), None);
         cv.rr(s(224.0) - 1.0, 0.0, 1.0, hf, 0.0, Fill::Solid(th.card_edge), None);
         cv.rr(s(24.0), s(24.0), s(38.0), s(38.0), s(11.0), Fill::HGrad(th.accent, th.accent2), None);
-        cv.rr(s(16.0), hf - s(150.0), s(192.0), s(134.0), s(12.0), Fill::Solid(th.card), Some(th.card_edge));
-        cv.rr(s(30.0), hf - s(132.0), s(9.0), s(9.0), s(4.5), Fill::Solid(th.rec), None);
+        cv.rr(s(16.0), hf - s(176.0), s(192.0), s(160.0), s(12.0), Fill::Solid(th.card), Some(th.card_edge));
+        cv.rr(s(30.0), hf - s(158.0), s(9.0), s(9.0), s(4.5), Fill::Solid(th.rec), None);
     } else if !th.arcade() {
         cv.rr(s(22.0), s(18.0), s(38.0), s(38.0), s(11.0), Fill::HGrad(th.accent, th.accent2), None);
     } else {
@@ -557,19 +564,21 @@ unsafe fn render(st: &mut State) {
         cv.text(st.fonts.small, th.muted, RECT { left: x2, ..sub }, &format!("to save the last {} seconds", get(5)), one);
         cv.text(st.fonts.small, (4, 120, 87), RECT { left: si(pills.0 + s(25.0)), top: si(s(22.0)), right: si(pills.0 + pills.1), bottom: si(s(50.0)) }, get(0), one);
         let ram_x = pills.0 + pills.1 + s(8.0);
-        cv.text(st.fonts.small, (55, 65, 81), RECT { left: si(ram_x), top: si(s(22.0)), right: si(ram_x + pills.2), bottom: si(s(50.0)) }, get(3), one | DT_CENTER);
+        cv.text(st.fonts.small, (55, 65, 81), RECT { left: si(ram_x), top: si(s(22.0)), right: si(ram_x + pills.2), bottom: si(s(50.0)) }, &ram_pill(&st.chips), one | DT_CENTER);
     } else if th.sidebar {
         cv.text(st.fonts.small, th.on_accent, RECT { left: si(s(24.0)), top: si(s(24.0)), right: si(s(62.0)), bottom: si(s(62.0)) }, "\u{25B6}", DT_SINGLELINE | DT_CENTER | DT_VCENTER);
         cv.text(st.fonts.brand, th.text, RECT { left: si(s(74.0)), top: si(s(22.0)), right: si(s(220.0)), bottom: si(s(48.0)) }, "LeanClip", DT_SINGLELINE);
         cv.text(st.fonts.small, th.muted, RECT { left: si(s(74.0)), top: si(s(47.0)), right: si(s(220.0)), bottom: si(s(64.0)) }, &ver, DT_SINGLELINE);
-        let by = hf - s(150.0);
-        let line = |i: f32, x: f32| RECT { left: si(s(x)), top: si(by + s(8.0 + 26.0 * i)), right: si(s(200.0)), bottom: si(by + s(34.0 + 26.0 * i)) };
+        let by = hf - s(176.0);
+        let line = |i: f32, x: f32| RECT { left: si(s(x)), top: si(by + s(8.0 + 23.0 * i)), right: si(s(200.0)), bottom: si(by + s(34.0 + 23.0 * i)) };
         let chips = &st.chips;
         let get = |i: usize| chips.get(i).map(|c| c.as_str()).unwrap_or("");
         cv.text(st.fonts.bold, th.text, line(0.0, 46.0), get(0), one);
         cv.text(st.fonts.small, th.muted, line(1.0, 30.0), get(1), one);
         cv.text(st.fonts.small, th.muted, line(2.0, 30.0), get(2), one);
         cv.text(st.fonts.small, (196, 181, 253), line(3.0, 30.0), get(3), one);
+        cv.text(st.fonts.small, (196, 181, 253), line(4.0, 30.0), get(6), one);
+        cv.text(st.fonts.small, th.muted, line(5.0, 42.0), get(7), one);
         if let Some((t, sub)) = PAGES.get(pg as usize) {
             cv.text(st.fonts.title, th.text, RECT { left: si(s(256.0)), top: si(s(20.0)), right: w, bottom: si(s(58.0)) }, t, DT_SINGLELINE);
             cv.text(st.fonts.body, th.muted, RECT { left: si(s(256.0)), top: si(s(58.0)), right: w, bottom: si(s(82.0)) }, sub, DT_SINGLELINE);
@@ -579,7 +588,7 @@ unsafe fn render(st: &mut State) {
         cv.text(st.fonts.small, th.on_accent, RECT { left: si(s(22.0)), top: si(s(18.0)), right: si(s(60.0)), bottom: si(s(56.0)) }, "\u{25B6}", DT_SINGLELINE | DT_CENTER | DT_VCENTER);
         cv.text(st.fonts.brand, th.text, RECT { left: si(s(72.0)), top: si(s(14.0)), right: w / 2, bottom: si(s(40.0)) }, "LeanClip settings", DT_SINGLELINE);
         cv.text(st.fonts.small, th.muted, RECT { left: si(s(72.0)), top: si(s(40.0)), right: w / 2, bottom: si(s(58.0)) }, &format!("{}  \u{00B7}  {}", get(0), get(1)), one);
-        let info = format!("{}  \u{00B7}  {}  \u{00B7}  {}", get(3), get(2), ver);
+        let info = format!("{}  \u{00B7}  {}  \u{00B7}  {}  \u{00B7}  {}", get(3), clip_line(&st.chips), get(2), ver);
         cv.text(st.fonts.small, th.muted, RECT { left: w / 2, top: si(s(24.0)), right: w - si(s(22.0)), bottom: si(s(50.0)) }, &info, one | DT_RIGHT);
     } else {
         let lw = cv.text_width(st.fonts.brand, "LEAN");
@@ -587,7 +596,7 @@ unsafe fn render(st: &mut State) {
         cv.text(st.fonts.brand, th.text, top, "LEAN", DT_SINGLELINE | DT_VCENTER);
         cv.text(st.fonts.brand, th.accent, RECT { left: top.left + lw, ..top }, "CLIP", DT_SINGLELINE | DT_VCENTER);
         cv.text(st.fonts.mono, th.accent, RECT { left: si(chip.0 + s(24.0)), top: si(s(24.0)), right: si(chip.0 + chip.1), bottom: si(s(50.0)) }, &rec_text, one);
-        let info = format!("{}  \u{00B7}  {}  \u{00B7}  {}", st.chips.get(3).cloned().unwrap_or_default(), st.chips.get(2).cloned().unwrap_or_default(), ver);
+        let info = format!("{}  \u{00B7}  {}  \u{00B7}  {}  \u{00B7}  {}", st.chips.get(3).cloned().unwrap_or_default(), clip_line(&st.chips), st.chips.get(2).cloned().unwrap_or_default(), ver);
         cv.text(st.fonts.mono, th.muted, RECT { left: si(chip.0 + chip.1 + s(16.0)), top: si(s(24.0)), right: w - si(s(22.0)), bottom: si(s(50.0)) }, &info, one | DT_RIGHT);
     }
     for (r, title, p) in &st.cards {
@@ -1740,6 +1749,8 @@ pub fn open(tray: HWND, cfg: &Config, status: &str, ram_mb: f64) {
             crate::hotkey_name(cfg.hk_mods, cfg.hk_vk),
             cfg.seconds.to_string(),
         ];
+        let (clip, bufs) = clip_text(ram_mb, crate::clip_buffer_mb());
+        let chips = [chips, vec![clip, bufs]].concat();
 
         // Size and centre the window.
         let (cw_px, ch_px) = (l.s(lo.w), l.s(lo.h));
@@ -1766,6 +1777,7 @@ pub fn open(tray: HWND, cfg: &Config, status: &str, ram_mb: f64) {
                 ctls: std::mem::take(&mut l.ctls),
                 status: status.to_string(),
                 ram: ram_mb,
+                win_mb: None,
                 field_brush: CreateSolidBrush(cref(th.field)),
                 card_brush: CreateSolidBrush(cref(th.card)),
                 view: cfg.target_view.min(2),
@@ -1852,7 +1864,46 @@ pub fn open(tray: HWND, cfg: &Config, status: &str, ram_mb: f64) {
         }
         let _ = SetForegroundWindow(h);
         let _ = SetFocus(Some(item(h, ID_OK)));
+        // Live RAM figures; the timer dies with the window, so closed = no cost.
+        let _ = SetTimer(Some(h), TIMER_RAM, 1000, None);
     }
+}
+
+const TIMER_RAM: usize = 7;
+
+/// ("Clipping RAM 37.3 MB", "buffer 9.1 MB"), or ("Clipping RAM: not recording", "").
+fn clip_text(clip_mb: f64, buf_mb: Option<f64>) -> (String, String) {
+    match buf_mb {
+        // The buffer is always in RAM even when Windows trims it out of the working set.
+        Some(b) => (format!("Clipping RAM {:.1} MB", clip_mb.max(b)), format!("buffer {b:.1} MB")),
+        None => ("Clipping RAM: not recording".into(), String::new()),
+    }
+}
+
+/// "Clipping RAM 37.3 MB (buffer 9.1 MB)" on one line.
+fn clip_line(chips: &[String]) -> String {
+    let get = |i: usize| chips.get(i).map(|c| c.as_str()).unwrap_or("");
+    if get(7).is_empty() { get(6).to_string() } else { format!("{} ({})", get(6), get(7)) }
+}
+
+/// Once a second while open: App RAM = all of LeanClip now (this window
+/// included); Clipping RAM = that minus what this window added.
+unsafe fn ram_tick(h: HWND) {
+    let total = crate::mem_usage().0 as f64 / 1048576.0;
+    let buf = crate::clip_buffer_mb();
+    with_st(|st| {
+        // shortcut: the window's share is measured once, on the first tick; later window growth counts as clipping.
+        let win = *st.win_mb.get_or_insert((total - st.ram).max(0.0));
+        let app = format!("App RAM {total:.1} MB");
+        let (clip, bufs) = clip_text((total - win).max(0.0), buf);
+        if st.chips[3] != app || st.chips[6] != clip || st.chips[7] != bufs {
+            st.chips[3] = app;
+            st.chips[6] = clip;
+            st.chips[7] = bufs;
+            render(st);
+            let _ = InvalidateRect(Some(h), None, false);
+        }
+    });
 }
 
 /// The strength slider in the theme's colours: a thin track, filled up to the
@@ -2519,6 +2570,10 @@ unsafe extern "system" fn proc_(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LR
     match msg {
         WM_SWITCH_LOOK => {
             switch_theme(h, wp.0 == 1);
+            LRESULT(0)
+        }
+        WM_TIMER if wp.0 == TIMER_RAM => {
+            ram_tick(h);
             LRESULT(0)
         }
         WM_UPDATE => {
