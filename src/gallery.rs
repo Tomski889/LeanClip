@@ -20,7 +20,7 @@ use windows::Win32::System::Com::IDataObject;
 use windows::Win32::System::Ole::{OleInitialize, OleUninitialize, CF_HDROP, DROPEFFECT_COPY};
 use windows::Win32::UI::Controls::{SetScrollInfo, SetWindowTheme};
 use windows::Win32::UI::HiDpi::{AdjustWindowRectExForDpi, GetDpiForSystem};
-use windows::Win32::UI::Input::KeyboardAndMouse::{TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VK_ESCAPE, VK_F5};
+use windows::Win32::UI::Input::KeyboardAndMouse::{SetFocus, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VK_ESCAPE, VK_F5};
 use windows::Win32::UI::Shell::{
     IShellItem, IShellItemImageFactory, SHCreateItemFromParsingName, SHDoDragDrop, BHID_DataObject, SHFileOperationW, ShellExecuteW, DROPFILES, FOF_ALLOWUNDO, FOF_NOCONFIRMATION,
     FOF_NOERRORUI, FOF_SILENT, FO_DELETE, SHFILEOPSTRUCTW, SIIGBF_THUMBNAILONLY,
@@ -32,6 +32,9 @@ use crate::ui::*;
 use crate::util::wide;
 
 const WM_THUMB: u32 = WM_APP + 20;
+/// From the rename box: wparam 1 = keep the new name, 0 = cancel.
+const WM_RENAME_END: u32 = WM_APP + 21;
+static EDIT_PROC: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
 const HEADER: i32 = 112; // 96-dpi px
 const CARD_MIN_W: i32 = 290;
 const GAP: i32 = 16;
@@ -88,6 +91,8 @@ struct State {
     tracking: bool,
     /// Left button went down on this card at (x, y): a click opens it, a drag carries the file out.
     press: Option<(usize, i32, i32)>,
+    /// Rename box open over a card: the edit control, the clip, its background brush.
+    rename: Option<(HWND, PathBuf, HBRUSH)>,
     gen: Arc<AtomicU32>,
     stop: Arc<AtomicBool>,
     /// Game logos by cache key (48x48 premultiplied BGRA), loaded from disk while open.
@@ -603,6 +608,7 @@ unsafe fn context_menu(h: HWND, i: usize, x: i32, y: i32) {
     let _ = AppendMenuW(m, MF_STRING, 5, w!("Open in Windows player"));
     let _ = AppendMenuW(m, MF_STRING, 2, w!("Show in Explorer"));
     let _ = AppendMenuW(m, MF_STRING, 3, w!("Copy (paste into Discord or a folder)"));
+    let _ = AppendMenuW(m, MF_STRING, 6, w!("Rename"));
     let _ = AppendMenuW(m, MF_SEPARATOR, 0, None);
     let _ = AppendMenuW(m, MF_STRING, 4, w!("Delete..."));
     let mut pt = POINT { x, y };
@@ -617,8 +623,63 @@ unsafe fn context_menu(h: HWND, i: usize, x: i32, y: i32) {
             copy_file(h, &path);
         }
         4 => delete(h, &path),
+        6 => start_rename(h, i, &path),
         _ => {}
     }
+}
+
+/// A text box over the clip's name: Enter (or clicking away) renames the file, Esc cancels.
+unsafe fn start_rename(h: HWND, i: usize, path: &Path) {
+    end_rename(false);
+    let Some((r, k, f)) = with_st(|st| (card_rect(st, i), st.k, st.f_bold)) else { return };
+    let s = |v: i32| (v as f32 * k).round() as i32;
+    let Some(thumb_h) = with_st(|st| st.thumb_h) else { return };
+    let stem = path.file_stem().map(|x| x.to_string_lossy().to_string()).unwrap_or_default();
+    let text = wide(&stem);
+    let hinst: HINSTANCE = GetModuleHandleW(None).unwrap_or_default().into();
+    let y = r.top + s(8) + thumb_h + s(8);
+    let style = WINDOW_STYLE((WS_CHILD | WS_VISIBLE | WS_BORDER).0 | ES_AUTOHSCROLL as u32);
+    let Ok(e) = CreateWindowExW(WINDOW_EX_STYLE(0), w!("EDIT"), PCWSTR(text.as_ptr()), style, r.left + s(8), y, r.right - r.left - s(16), s(30), Some(h), None, Some(hinst), None) else { return };
+    SendMessageW(e, WM_SETFONT, Some(WPARAM(f.0 as usize)), Some(LPARAM(1)));
+    SendMessageW(e, 0x00B1 /* EM_SETSEL */, Some(WPARAM(0)), Some(LPARAM(-1)));
+    let old = SetWindowLongPtrW(e, GWLP_WNDPROC, edit_proc as *const () as usize as isize);
+    EDIT_PROC.store(old, Ordering::Relaxed);
+    let brush = CreateSolidBrush(cref(theme().field));
+    with_st(|st| st.rename = Some((e, path.to_path_buf(), brush)));
+    let _ = SetFocus(Some(e));
+}
+
+unsafe fn end_rename(keep: bool) {
+    let Some((e, path, brush)) = with_st(|st| st.rename.take()).flatten() else { return };
+    let mut buf = [0u16; 512];
+    let n = GetWindowTextW(e, &mut buf) as usize;
+    let new = String::from_utf16_lossy(&buf[..n]);
+    let parent = GetParent(e).unwrap_or_default();
+    let _ = DestroyWindow(e);
+    let _ = DeleteObject(brush.into());
+    let old = path.file_stem().map(|x| x.to_string_lossy().to_string()).unwrap_or_default();
+    if keep && !new.trim().is_empty() && new.trim() != old {
+        if let Err(msg) = crate::util::rename_clip(&path, &new) {
+            let m = wide(&msg);
+            MessageBoxW(Some(parent), PCWSTR(m.as_ptr()), w!("Rename clip"), MB_OK | MB_ICONWARNING);
+        }
+        refresh();
+    }
+}
+
+unsafe extern "system" fn edit_proc(e: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    let end = |keep: usize| {
+        let _ = PostMessageW(GetParent(e).ok(), WM_RENAME_END, WPARAM(keep), LPARAM(0));
+    };
+    match msg {
+        WM_KEYDOWN if wp.0 == 0x0D => return { end(1); LRESULT(0) },
+        WM_KEYDOWN if wp.0 == VK_ESCAPE.0 as usize => return { end(0); LRESULT(0) },
+        WM_CHAR if wp.0 == 0x0D || wp.0 == 0x1B => return LRESULT(0), // no beep
+        WM_KILLFOCUS => end(1),
+        _ => {}
+    }
+    let orig: WNDPROC = std::mem::transmute::<isize, WNDPROC>(EDIT_PROC.load(Ordering::Relaxed));
+    CallWindowProcW(orig, e, msg, wp, lp)
 }
 
 // ------------------------------------------------------------------ window
@@ -695,6 +756,7 @@ pub fn open(tray: HWND, cfg: &Config) {
                 hover: Hover::None,
                 tracking: false,
                 press: None,
+                rename: None,
                 gen: Arc::new(AtomicU32::new(0)),
                 stop: Arc::new(AtomicBool::new(false)),
                 logos: Default::default(),
@@ -718,6 +780,7 @@ unsafe fn client_size(h: HWND) -> (i32, i32) {
 }
 
 unsafe fn scroll_to(h: HWND, pos: i32) {
+    end_rename(false); // the box would no longer sit on its card
     let (_, ch) = client_size(h);
     let changed = with_st(|st| {
         let old = st.scroll;
@@ -792,6 +855,17 @@ unsafe extern "system" fn proc_(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LR
             LRESULT(0)
         }
         WM_ERASEBKGND => LRESULT(1),
+        WM_RENAME_END => {
+            end_rename(wp.0 == 1);
+            LRESULT(0)
+        }
+        WM_CTLCOLOREDIT => {
+            let hdc = HDC(wp.0 as _);
+            let lk = theme();
+            SetTextColor(hdc, cref(lk.text));
+            SetBkColor(hdc, cref(lk.field));
+            LRESULT(with_st(|st| st.rename.as_ref().map(|r| r.2 .0 as isize)).flatten().unwrap_or(0))
+        }
         WM_LBUTTONDOWN => {
             let (x, y) = xy();
             let (cw, _) = client_size(h);

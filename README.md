@@ -107,13 +107,13 @@ hidden; you can drag it out so it's always visible).
 - **Settings:** left-click the tray icon, or right-click and choose *Settings...*.
 - **Your clips:** each clip shows its game's logo and name. right-click the tray icon and choose *Your clips...*, click **Your clips** in Settings, or click
   the "Clip saved" notification. It's a grid of your clips with thumbnails, length, date and size, newest first.
-  Click a clip to open it in the clip viewer. Right-click a clip for *Open in Windows player*, *Show in Explorer*, *Copy* (then paste it straight into Discord
+  Click a clip to open it in the clip viewer. Right-click a clip for *Open in Windows player*, *Show in Explorer*, *Rename*, *Copy* (then paste it straight into Discord
   or a folder) or *Delete* (it goes to the Recycle Bin). Drag a clip onto Medal, Discord or a folder to import or
   share it; it's copied, so the clip stays in LeanClip's folder.
 - **Watch on your phone:** turn on *Watch clips on your phone* in Settings and press Save. Settings shows an address
-  like `http://192.168.0.100:47815/k3m9x2abcd`; type it into your phone's browser to play or save your clips. The phone
+  like `http://192.168.0.100:47815/k3m9x2abcd`; type it into your phone's browser to play, save or rename your clips. The phone
   must be on the same Wi-Fi as the PC. It's off by default. The random part of the address keeps other people on your
-  network out, and the page can only see the .mp4 clips in your clips folder. The first time, Windows asks whether
+  network out, and the page can only see (and rename) the .mp4 clips in your clips folder; it can't delete anything. The first time, Windows asks whether
   LeanClip may use the network: allow it on **private** networks. Costs about 2 MB of RAM while on. The list refreshes by itself when you save a new clip, and
   F5 refreshes it too. Like Settings, the window is freed completely when you close it (about 13 MB while open with 20
   thumbnails, 0.4 MB after).

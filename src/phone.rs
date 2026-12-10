@@ -1,6 +1,6 @@
 //! "Watch on your phone": a tiny web page of your clips, served on your home network.
-//! Off by default. The address carries a random key, the page can only list and play
-//! .mp4 files in the clips folder, and files stream from disk (nothing is held in RAM).
+//! Off by default. The address carries a random key, the page can only list, play and
+//! rename .mp4 files in the clips folder, and files stream from disk (nothing is held in RAM).
 
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::net::{TcpListener, TcpStream, UdpSocket};
@@ -89,6 +89,7 @@ fn serve(s: TcpStream, folder: &Path, key: &str) -> std::io::Result<()> {
         }
         let mut range = None;
         let mut close = false;
+        let mut body = 0u64;
         loop {
             let mut h = String::new();
             if r.by_ref().take(4096).read_line(&mut h)? == 0 {
@@ -101,6 +102,8 @@ fn serve(s: TcpStream, folder: &Path, key: &str) -> std::io::Result<()> {
             let lower = h.to_ascii_lowercase();
             if let Some(v) = lower.strip_prefix("range: bytes=") {
                 range = Some(v.to_string());
+            } else if let Some(v) = lower.strip_prefix("content-length:") {
+                body = v.trim().parse().unwrap_or(0);
             } else if lower == "connection: close" {
                 close = true;
             }
@@ -108,7 +111,12 @@ fn serve(s: TcpStream, folder: &Path, key: &str) -> std::io::Result<()> {
         let mut parts = line.split_whitespace();
         let (method, target) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""));
         let head = method == "HEAD";
-        if method != "GET" && !head {
+        if body > 0 {
+            std::io::copy(&mut r.by_ref().take(body.min(4096)), &mut std::io::sink())?; // no request needs a body
+        }
+        if method == "POST" {
+            rename(&mut w, folder, key, target)?;
+        } else if method != "GET" && !head {
             reply(&mut w, "405 Method Not Allowed", "text/plain", b"", head)?;
         } else {
             route(&mut w, folder, key, target, range.as_deref(), head)?;
@@ -116,6 +124,20 @@ fn serve(s: TcpStream, folder: &Path, key: &str) -> std::io::Result<()> {
         if close {
             return Ok(());
         }
+    }
+}
+
+/// POST /key/r/<clip>?to=<new name>
+fn rename(w: &mut TcpStream, folder: &Path, key: &str, target: &str) -> std::io::Result<()> {
+    let (path, query) = target.split_once('?').unwrap_or((target, ""));
+    let old = path.strip_prefix('/').and_then(|p| p.strip_prefix(key)).and_then(|p| p.strip_prefix("/r/"));
+    let to = query.strip_prefix("to=").and_then(|v| unescape(&v.replace('+', " ")));
+    let (Some(p), Some(to)) = (old.and_then(|o| clip_path(folder, o)), to) else {
+        return reply(w, "404 Not Found", "text/plain", b"not found", false);
+    };
+    match crate::util::rename_clip(&p, &to) {
+        Ok(_) => reply(w, "200 OK", "text/plain", b"ok", false),
+        Err(e) => reply(w, "409 Conflict", "text/plain; charset=utf-8", e.as_bytes(), false),
     }
 }
 
@@ -215,14 +237,19 @@ fn page(folder: &Path) -> String {
         "<title>LeanClip</title><style>body{margin:0;background:#0b1118;color:#e6edf3;font:15px system-ui,sans-serif}",
         "h1{font-size:18px;margin:16px}p{margin:0 16px 12px;color:#8b98a5}.c{margin:0 12px 18px;background:#141c26;border-radius:12px;overflow:hidden}",
         "video{width:100%;display:block;background:#000;aspect-ratio:16/9}.n{padding:10px 12px;display:flex;gap:10px;align-items:center}",
-        ".n span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}a{color:#2fd6c4;text-decoration:none;font-weight:600}</style></head><body><h1>LeanClip</h1>"
+        ".n span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}a,button{color:#2fd6c4;text-decoration:none;font-weight:600}",
+        "button{background:none;border:0;font-size:15px;padding:0}</style>",
+        "<script>async function ren(f,old){const n=prompt('New name for this clip',old);if(n===null||n.trim()===''||n===old)return;",
+        "const r=await fetch('r/'+f+'?to='+encodeURIComponent(n),{method:'POST'});if(r.ok)location.reload();else alert(await r.text())}</script>",
+        "</head><body><h1>LeanClip</h1>"
     ));
     s += &format!("<p>{total} clip{}{}</p>", if total == 1 { "" } else { "s" }, if total > 100 { ", newest 100 shown" } else { "" });
     for (_, name, len) in &clips {
         let (u, h) = (escape_url(name), escape_html(name));
         s += &format!(
-            "<div class=c><video controls playsinline preload=metadata src='v/{u}#t=0.1'></video><div class=n><span>{h} \u{00B7} {:.0} MB</span><a href='v/{u}' download='{h}'>Save</a></div></div>",
-            *len as f64 / 1e6
+            "<div class=c><video controls playsinline preload=metadata src='v/{u}#t=0.1'></video><div class=n><span>{h} \u{00B7} {:.0} MB</span><button onclick=\"ren('{u}','{stem}')\">Rename</button><a href='v/{u}' download='{h}'>Save</a></div></div>",
+            *len as f64 / 1e6,
+            stem = escape_js(name.strip_suffix(".mp4").or_else(|| name.strip_suffix(".MP4")).unwrap_or(name))
         );
     }
     s + "</body></html>"
@@ -230,6 +257,13 @@ fn page(folder: &Path) -> String {
 
 fn escape_html(s: &str) -> String {
     s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('\'', "&#39;").replace('"', "&quot;")
+}
+
+/// For a name inside a '...' JS string inside a "..." HTML attribute.
+fn escape_js(s: &str) -> String {
+    s.chars()
+        .map(|c| if c.is_ascii_alphanumeric() || " -_.()".contains(c) { c.to_string() } else { c.encode_utf16(&mut [0; 2]).iter().map(|u| format!("\\u{u:04x}")).collect() })
+        .collect()
 }
 
 fn escape_url(s: &str) -> String {
