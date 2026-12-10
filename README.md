@@ -81,6 +81,22 @@ gameplay. A still desktop needs far less, because the encoder only spends bits o
 touches, so it isn't using RAM. The private working set is the RAM actually in use, and it's what
 Task Manager's Memory column shows. In a 60 s test, 0 of 3515 frames were dropped.
 
+### RAM vs Medal
+
+Measured on the same PC (RTX 3060) on the same day, Task Manager private memory:
+
+| | Medal | LeanClip |
+|---|---|---|
+| While clipping | 743 MB (6 processes, including MedalEncoder) | about 210 MB |
+| Waiting for a game | | 0.3 MB |
+
+LeanClip was recording at 1440p, 120 FPS, 30 Mbit/s with a 30 s buffer. The copy measured was v0.1.0;
+v0.1.3 uses the same recording code and tested within about 1.5 MB of it. Medal's quality settings
+weren't matched to LeanClip's, so this isn't an exact like-for-like test.
+
+Most of LeanClip's figure is the replay buffer, which holds the encoded clip:
+bitrate × clip length ÷ 8, so 30 Mbit/s × 30 s ≈ 110 MB. A lower bitrate or a shorter clip shrinks it.
+
 ## Build
 
 You need Rust (stable, MSVC toolchain), which is already installed on this PC.
